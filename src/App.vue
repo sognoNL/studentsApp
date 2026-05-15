@@ -2,17 +2,66 @@
 import { computed, ref } from 'vue'
 import ClockA4Generator from './components/ClockA4Generator.vue'
 import OralArithmeticGenerator from './components/OralArithmeticGenerator.vue'
+import VerticalArithmeticGenerator from './components/VerticalArithmeticGenerator.vue'
 import SemesterDailyCalendar from './components/SemesterDailyCalendar.vue'
 import ScheduleViewer from './components/ScheduleViewer.vue'
 
 // ✅ 一级菜单优化（前三个无 children）
-const subjects = [
-  { name: '教学日历', children: [] },
-  { name: '作息时间表', children: [] },
-  { name: '今日事', children: [] },
-  { name: '语文', children: ['二下注音', '二下看拼音写词语'] },
-  { name: '数学', children: ['时间练习', '口算'] },
+const allSubjects = [
+  { name: '教学日历', icon: '📅', children: [] },
+  { name: '作息时间表', icon: '🕐', children: [] },
+  { name: '今日事', icon: '📋', children: [] },
+  { name: '语文', icon: '📝', children: ['二下注音', '二下看拼音写词语'] },
+  { name: '数学', icon: '🔢', children: ['时间练习', '口算', { name: '多位数竖式', restricted: true }] },
 ]
+
+// ✅ 特定菜单项（需要登录验证）
+const RESTRICTED_ITEMS = ['多位数竖式']
+
+// ✅ 登录验证
+const isAuthenticated = ref(localStorage.getItem('auth_verified') === '1')
+const loginPassword = ref('')
+const loginError = ref(false)
+
+function handleLogin() {
+  if (loginPassword.value === '111') {
+    isAuthenticated.value = true
+    localStorage.setItem('auth_verified', '1')
+    loginPassword.value = ''
+    loginError.value = false
+  } else {
+    loginError.value = true
+  }
+}
+
+function handleLogout() {
+  isAuthenticated.value = false
+  localStorage.removeItem('auth_verified')
+  // If currently viewing a restricted item, go back to overview
+  if (selected.value) {
+    const key = `${selected.value.subject}-${selected.value.item}`
+    if (RESTRICTED_ITEMS.includes(selected.value.item)) {
+      showDefaultOverview()
+    }
+  }
+}
+
+// ✅ 根据登录状态过滤菜单
+const subjects = computed(() => {
+  return allSubjects.map(subject => {
+    if (!subject.children || subject.children.length === 0) {
+      return subject
+    }
+    const filteredChildren = subject.children.filter(child => {
+      const childName = typeof child === 'string' ? child : child.name
+      if (!isAuthenticated.value && RESTRICTED_ITEMS.includes(childName)) {
+        return false
+      }
+      return true
+    }).map(child => typeof child === 'string' ? child : child.name)
+    return { ...subject, children: filteredChildren }
+  })
+})
 
 const pdfResources = {
   '语文-二下注音': {
@@ -65,11 +114,12 @@ const showScheduleTab = computed(() =>
 function selectItem(subject, item) {
   selected.value = { subject, item }
   visibleSubjectName.value = ''
+  showOverview.value = false
 }
 
 // ✅ hover 展开（仅有 children 才触发）
 function openSubject(subject) {
-  const target = subjects.find(s => s.name === subject)
+  const target = subjects.value.find(s => s.name === subject)
   if (target.children && target.children.length > 0) {
     visibleSubjectName.value = subject
   }
@@ -77,7 +127,7 @@ function openSubject(subject) {
 
 // ✅ 一级点击（核心优化）
 function selectTopLevelItem(subjectName) {
-  const subject = subjects.find(s => s.name === subjectName)
+  const subject = subjects.value.find(s => s.name === subjectName)
 
   if (!subject.children || subject.children.length === 0) {
     // ✅ 无子菜单 → 直接选中
@@ -90,6 +140,7 @@ function selectTopLevelItem(subjectName) {
   } else {
     // ✅ 有子菜单 → 展开
     openSubject(subjectName)
+    showOverview.value = false
   }
 }
 
@@ -102,56 +153,57 @@ function showDefaultOverview() {
 
 <template>
   <div class="page-shell">
-    <header class="site-header" @mouseleave="visibleSubjectName = ''">
-      <div class="top-bar">
-        <h1 class="site-title" @click="showDefaultOverview()">202班资料中心</h1>
+    <aside class="sidebar">
+      <h1 class="site-title" @click="showDefaultOverview()">202班资料中心</h1>
 
-        <nav class="primary-nav">
-          <div
-            v-for="subject in subjects"
-            :key="subject.name"
-            class="primary-nav-item"
+      <!-- 登录区域 -->
+      <div class="auth-section">
+        <div v-if="!isAuthenticated" class="auth-login">
+          <input
+            v-model="loginPassword"
+            type="password"
+            class="auth-input"
+            placeholder="验证码"
+            @keyup.enter="handleLogin"
+          />
+          <button class="auth-btn" @click="handleLogin">验证</button>
+        </div>
+        <div v-else class="auth-verified">
+          <span class="auth-badge">已验证</span>
+          <button class="auth-logout-btn" @click="handleLogout">退出</button>
+        </div>
+        <p v-if="loginError" class="auth-error">验证码错误</p>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div
+          v-for="subject in subjects"
+          :key="subject.name"
+          class="nav-group"
+        >
+          <button
+            class="nav-group-title"
+            :class="{ active: selected?.subject === subject.name || visibleSubjectName === subject.name }"
+            @click="selectTopLevelItem(subject.name)"
             @mouseenter="openSubject(subject.name)"
           >
+            <span class="nav-icon">{{ subject.icon }}</span>
+            {{ subject.name }}
+          </button>
+          <div v-if="subject.children && subject.children.length > 0" class="nav-children">
             <button
-              class="primary-nav-link"
-              :class="{
-                active:
-                  selected?.subject === subject.name ||
-                  visibleSubjectName === subject.name,
-              }"
-              @click="selectTopLevelItem(subject.name)"
+              v-for="item in subject.children"
+              :key="`${subject.name}-${item}`"
+              class="nav-child-link"
+              :class="{ active: selectedKey === `${subject.name}-${item}` }"
+              @click="selectItem(subject.name, item)"
             >
-              {{ subject.name }}
+              {{ item }}
             </button>
-
-            <!-- ✅ 只有有 children 才显示 -->
-            <div
-              v-if="
-                visibleSubjectName === subject.name &&
-                subject.children &&
-                subject.children.length > 0
-              "
-              class="secondary-nav-area"
-            >
-              <div class="secondary-nav-card">
-                <div class="secondary-nav-list">
-                  <button
-                    v-for="item in subject.children"
-                    :key="`${subject.name}-${item}`"
-                    class="secondary-nav-link"
-                    :class="{ active: selectedKey === `${subject.name}-${item}` }"
-                    @click="selectItem(subject.name, item)"
-                  >
-                    {{ item }}
-                  </button>
-                </div>
-              </div>
-            </div>
           </div>
-        </nav>
-      </div>
-    </header>
+        </div>
+      </nav>
+    </aside>
 
     <main class="workspace">
       <section class="content-panel">
@@ -184,6 +236,7 @@ function showDefaultOverview() {
         <!-- 其他功能 -->
         <ClockA4Generator v-else-if="selectedKey === '数学-时间练习'" />
         <OralArithmeticGenerator v-else-if="selectedKey === '数学-口算'" />
+        <VerticalArithmeticGenerator v-else-if="selectedKey === '数学-多位数竖式' && isAuthenticated" />
         <SemesterDailyCalendar v-else-if="selectedKey === '今日事-今日事'" />
 
         <!-- 图片 -->
@@ -207,12 +260,11 @@ function showDefaultOverview() {
         </article>
 
         <!-- 默认 -->
-        <div v-else class="content-header">
-          <p class="eyebrow">近日要事</p>
+        <!-- <div v-else class="content-header">
           <h2>
             {{ selected ? `${selected.subject} - ${selected.item}` : '请选择内容' }}
           </h2>
-        </div>
+        </div> -->
       </section>
     </main>
   </div>
